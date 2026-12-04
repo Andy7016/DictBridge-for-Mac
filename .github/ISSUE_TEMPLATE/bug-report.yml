@@ -8,8 +8,6 @@ body:
         谢谢反馈！日志是排查问题最重要的线索，请尽量附上。
         Thanks for the report! The log is the most useful clue, so please include it.
 
-        ⚠️ **请不要上传词典文件，也不要贴词典的下载链接。** Please do not attach dictionary files or link to downloads.
-
   - type: dropdown
     id: kind
     attributes:
@@ -56,8 +54,8 @@ body:
     attributes:
       label: 词典文件 / Dictionary files
       description: |
-        列出文件名和大小（在访达里选中文件按 ⌘I 可以看到大小），不要上传文件本身。
-        List the file names and sizes (⌘I in Finder). Do not upload the files.
+        列出文件名和大小（在访达里选中文件按 ⌘I 可以看到大小）。方便的话，也请把词典文件分享出来，有了文件就能在本机复现问题：小文件可以直接拖进来，`.mdd` 这类大文件请用网盘分享链接。不方便分享也没关系。
+        List the file names and sizes (⌘I in Finder). If you can, please also share the files so the problem can be reproduced: drag small files in, and link large ones such as the `.mdd` from a file-sharing service. It's fine if you can't.
       placeholder: |
         OALDCN8.mdx  45 MB
         OALDCN8.mdd  1.1 GB
@@ -105,11 +103,3 @@ body:
     attributes:
       label: 截图 / Screenshots
       description: 可以直接把图片拖进这个框。/ Drag images into this box.
-
-  - type: checkboxes
-    id: confirm
-    attributes:
-      label: 确认 / Checklist
-      options:
-        - label: 我没有上传词典文件，也没有贴词典的下载链接。/ I did not attach dictionary files or download links.
-          required: true

@@ -7,8 +7,6 @@ body:
         转换成功也欢迎告诉我们，README 里「已测试过的词典」就是靠这些反馈补充的。转换失败或显示有问题，请改用「转换失败或显示异常」模板。
         Successful conversions help too: they go into the tested-dictionaries list in the README. For failures, use the *Problem report* template instead.
 
-        ⚠️ **请不要上传词典文件，也不要贴词典的下载链接。** Please do not attach dictionary files or link to downloads.
-
   - type: input
     id: dictionary
     attributes:
@@ -49,11 +47,3 @@ body:
       placeholder: "0.6.0"
     validations:
       required: true
-
-  - type: checkboxes
-    id: confirm
-    attributes:
-      label: 确认 / Checklist
-      options:
-        - label: 我没有上传词典文件，也没有贴词典的下载链接。/ I did not attach dictionary files or download links.
-          required: true
