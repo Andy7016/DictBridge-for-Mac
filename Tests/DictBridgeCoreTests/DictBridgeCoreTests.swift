@@ -30,7 +30,9 @@ final class HTMLTransformerTests: XCTestCase {
 
     func testWrapsInEntryDiv() {
         let out = xhtml("<b>hi</b>")
-        XCTAssertTrue(out.hasPrefix("<div class=\"dictbridge-entry\">"), out)
+        let scope = CSSProcessor.scopeName(bundleIdentifier: bundleID)
+        XCTAssertNotEqual(scope, CSSProcessor.scopeName(bundleIdentifier: bundleID + ".other"))
+        XCTAssertTrue(out.hasPrefix("<div class=\"dictbridge-entry \(scope)\">"), out)
         XCTAssertTrue(out.hasSuffix("</div>"), out)
         assertWellFormed(out)
     }
@@ -211,6 +213,13 @@ final class HTMLTransformerTests: XCTestCase {
 }
 
 final class CSSProcessorTests: XCTestCase {
+    func testScopedSelectors() {
+        let css = "body, .word:is(b,i), table td {color:red} @media screen { html .note {margin:0} }"
+        let output = CSSProcessor.process(css, scope: "dbs-test")
+        XCTAssertEqual(output, ".dbs-test, .dbs-test .word:is(b,i), .dbs-test table td {color:red} @media screen { .dbs-test .note {margin:0} }")
+        XCTAssertEqual(CSSProcessor.process("bodytext{padding:0}", scope: "entry"), ".entry bodytext{padding:0}")
+    }
+
     func testTypeSelectorsAreLowercased() {
         XCTAssertEqual(CSSProcessor.process("EXAMPLE{margin-left:5px;font-style:normal;}"), "example{margin-left:5px;font-style:normal;}")
         XCTAssertEqual(CSSProcessor.lowercaseTypeSelectors(".Foo EN > TRAN, div.X:hover, #Id"), ".Foo en > tran, div.X:hover, #Id")

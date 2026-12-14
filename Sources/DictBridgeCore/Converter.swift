@@ -306,6 +306,7 @@ public final class Converter: @unchecked Sendable {
         report(.converting, 0.20, "")
         let xmlURL = workDir.appendingPathComponent("dict.xml")
         let writer = try DDKSourceWriter(url: xmlURL)
+        let scope = CSSProcessor.scopeName(bundleIdentifier: bundleIdentifier)
         let transformer = HTMLTransformer(
             resolver: resolver,
             context: .init(bundleIdentifier: bundleIdentifier, headwordMode: options.headwordMode,
@@ -416,10 +417,10 @@ public final class Converter: @unchecked Sendable {
         var seenCSS = Set<String>()
         let adapt = options.darkMode == .auto
         for (name, text) in stylesheets where chosen.contains(name) && seenCSS.insert(text).inserted {
-            css += "/* \(name) */\n" + CSSProcessor.process(text, adaptColors: adapt) + "\n"
+            css += "/* \(name) */\n" + CSSProcessor.process(text, adaptColors: adapt, scope: scope) + "\n"
         }
         for style in inlineStyles where seenCSS.insert(style).inserted {
-            css += CSSProcessor.process(style, adaptColors: adapt) + "\n"
+            css += CSSProcessor.process(style, adaptColors: adapt, scope: scope) + "\n"
         }
         css += CSSProcessor.additions(darkMode: options.darkMode) + "\n"
         log("dark mode: " + (adapt ? "colors adapted" : "always light"))

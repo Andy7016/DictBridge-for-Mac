@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Adapts dictionary style sheets to the converted XHTML.
@@ -6,6 +7,12 @@ import Foundation
 /// case-sensitive in XHTML, so selectors such as `EXAMPLE{…}` are lower-cased to match.
 /// `url(...)` references are rewritten to bundle-relative paths.
 public enum CSSProcessor {
+
+    public static func scopeName(bundleIdentifier: String) -> String {
+        let digest = SHA256.hash(data: Data(bundleIdentifier.utf8))
+            .prefix(6).map { String(format: "%02x", $0) }.joined()
+        return "dbs-\(digest)"
+    }
 
     /// Extra rules appended to every converted dictionary.
     public static func additions(darkMode: DarkMode) -> String {
@@ -25,7 +32,7 @@ public enum CSSProcessor {
 
     /// - Parameter adaptColors: give the colors in declarations a Dark Mode counterpart
     ///   (see `DarkColors`).
-    public static func process(_ css: String, adaptColors: Bool = false) -> String {
+    public static func process(_ css: String, adaptColors: Bool = false, scope: String? = nil) -> String {
         let s = Array(stripComments(css).unicodeScalars)
         var out = String.UnicodeScalarView()
         // Declarations of the current top-level block, adapted as a whole when it closes.
@@ -73,7 +80,8 @@ public enum CSSProcessor {
                         out.append("{")
                         stack.append(["media", "supports", "document", "layer", "container", "-moz-document"].contains(keyword))
                     } else {
-                        out.append(contentsOf: lowercaseTypeSelectors(p).unicodeScalars)
+                        let selector = lowercaseTypeSelectors(p)
+                        out.append(contentsOf: (scope.map { scopeSelectors(selector, to: $0) } ?? selector).unicodeScalars)
                         out.append("{")
                         stack.append(false)
                     }
@@ -112,6 +120,58 @@ public enum CSSProcessor {
             out.append(contentsOf: String(repeating: "}", count: stack.count).unicodeScalars)
         }
         return rewriteURLs(in: String(out))
+    }
+
+    private static func scopeSelectors(_ selectors: String, to scope: String) -> String {
+        var result: [String] = []
+        var current = ""
+        var bracketDepth = 0
+        var parenDepth = 0
+        var quote: Character?
+        var escaped = false
+        for character in selectors {
+            if escaped || character == "\\" {
+                current.append(character)
+                escaped = !escaped
+                continue
+            }
+            if let activeQuote = quote {
+                current.append(character)
+                if character == activeQuote { quote = nil }
+                continue
+            }
+            if character == "'" || character == "\"" {
+                quote = character
+            } else if character == "[" {
+                bracketDepth += 1
+            } else if character == "]" {
+                bracketDepth = max(0, bracketDepth - 1)
+            } else if character == "(" {
+                parenDepth += 1
+            } else if character == ")" {
+                parenDepth = max(0, parenDepth - 1)
+            } else if character == "," && bracketDepth == 0 && parenDepth == 0 {
+                result.append(scopedSelector(current, scope: scope) + ",")
+                current = ""
+                continue
+            }
+            current.append(character)
+        }
+        result.append(scopedSelector(current, scope: scope))
+        return result.joined()
+    }
+
+    private static func scopedSelector(_ selector: String, scope: String) -> String {
+        let leading = selector.prefix { $0.isWhitespace }
+        var remainder = selector.dropFirst(leading.count)
+        while let root = ["html", "body", ":root"].first(where: { remainder.hasPrefix($0) }) {
+            let tail = remainder.dropFirst(root.count)
+            guard tail.isEmpty || tail.first?.isWhitespace == true || tail.first == ">" else { break }
+            remainder = tail
+            while remainder.first?.isWhitespace == true { remainder = remainder.dropFirst() }
+        }
+        let suffix = remainder.isEmpty ? "" : " " + remainder
+        return String(leading) + ".\(scope)\(suffix)"
     }
 
     static func stripComments(_ css: String) -> String {
