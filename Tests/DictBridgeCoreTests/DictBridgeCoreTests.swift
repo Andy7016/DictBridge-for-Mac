@@ -241,25 +241,6 @@ final class CSSProcessorTests: XCTestCase {
         XCTAssertEqual(CSSProcessor.process(css), css)
     }
 
-    func testPreviewScoringPrefersCompleteEntriesAcrossLanguages() {
-        let entries = [
-            "<d:entry d:title=\"maison\"><div class=\"word\">maison</div><div>Une habitation où vivent des personnes. La maison est grande.</div><div class=\"example\">J'habite dans une maison.</div></d:entry>",
-            "<d:entry d:title=\"发展\"><div class=\"headword\">发展</div><p>事物由小到大、由简单到复杂、由低级到高级的变化。</p><p>促进经济发展。</p></d:entry>",
-            "<d:entry d:title=\"勉強\"><div class=\"headword\">勉強</div><p>学問や技術を学び、身につけること。知識を得るために努力すること。</p></d:entry>",
-        ]
-        for entry in entries {
-            XCTAssertGreaterThan(PreviewScore.rate(entry), 0, entry)
-        }
-        XCTAssertGreaterThan(
-            PreviewScore.rate(entries[0]),
-            PreviewScore.rate("<d:entry d:title=\"alias\"><div>See also.</div></d:entry>"))
-        XCTAssertEqual(
-            PreviewScore.rate("<d:entry d:title=\"alias\"><div></div></d:entry>"), -1)
-        XCTAssertEqual(
-            PreviewScore.rate("<d:entry id=\"front_back_matter\" d:title=\"Front/Back Matter\"><div>Long copyright text that should not be treated as a regular word entry.</div></d:entry>"),
-            Int.min)
-    }
-
     func testScopedSelectors() {
         let css = "body, .word:is(b,i), table td {color:red} @media screen { html .note {margin:0} }"
         let output = CSSProcessor.process(css, scope: "dbs-test")
@@ -294,6 +275,49 @@ final class CSSProcessorTests: XCTestCase {
         XCTAssertFalse(out.contains("@charset"), out)
         XCTAssertFalse(out.contains("/* c */"), out)
         XCTAssertTrue(out.contains("src:url('fonts/a.ttf')"), out)
+    }
+}
+
+final class EntryBrowserTests: XCTestCase {
+    func testPreviewScoringPrefersCompleteEntriesAcrossLanguages() {
+        let entries = [
+            "<d:entry d:title=\"maison\"><div class=\"word\">maison</div><div>Une habitation où vivent des personnes. La maison est grande.</div><div class=\"example\">J'habite dans une maison.</div></d:entry>",
+            "<d:entry d:title=\"发展\"><div class=\"headword\">发展</div><p>事物由小到大、由简单到复杂、由低级到高级的变化。</p><p>促进经济发展。</p></d:entry>",
+            "<d:entry d:title=\"勉強\"><div class=\"headword\">勉強</div><p>学問や技術を学び、身につけること。知識を得るために努力すること。</p></d:entry>",
+        ]
+        for entry in entries {
+            XCTAssertGreaterThan(PreviewScore.rate(entry), 0, entry)
+        }
+        XCTAssertGreaterThan(
+            PreviewScore.rate(entries[0]),
+            PreviewScore.rate("<d:entry d:title=\"alias\"><div>See also.</div></d:entry>"))
+        XCTAssertEqual(
+            PreviewScore.rate("<d:entry d:title=\"alias\"><div></div></d:entry>"), -1)
+        XCTAssertEqual(
+            PreviewScore.rate("<d:entry id=\"front_back_matter\" d:title=\"Front/Back Matter\"><div>Long copyright text that should not be treated as a regular word entry.</div></d:entry>"),
+            Int.min)
+    }
+
+    func testPreviewUsesTheOuterWrapperForLegacyAndScopedImports() throws {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let resources = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        let body = resources.appendingPathComponent("Body.data")
+
+        for wrapper in ["dictbridge-entry", "dictbridge-entry dbs-test", "dbs-test"] {
+            let html = """
+            <div class="\(wrapper)"><h1>42</h1><div class="">A number.</div><div class="dbs-test">Note</div></div>
+            """
+            let block = "<d:entry d:title=\"42\">\(html)</d:entry>"
+            try makeBodyData([block]).write(to: body)
+            let first = try EntryBrowser(bundle, scope: "dbs-test", start: .first)
+            XCTAssertEqual(first.hasScope, wrapper.contains("dbs-test"), wrapper)
+            let preview = try EntryBrowser(
+                bundle, scope: first.hasScope ? "dbs-test" : "", start: .sample(nil))
+            XCTAssertTrue(preview.html.hasPrefix("<div class=\"\(wrapper)\""), wrapper)
+            XCTAssertTrue(preview.html.contains("<h1>42</h1>"), wrapper)
+        }
     }
 
     func testEntryBrowserSamplesAndRestoresARealDictionaryPosition() throws {

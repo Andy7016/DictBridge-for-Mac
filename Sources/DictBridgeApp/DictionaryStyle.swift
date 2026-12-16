@@ -233,8 +233,8 @@ struct Book {
         // Older bundles use only the shared wrapper. Index offsets depend on the exact
         // compressed bytes, so match the installed markup and never rewrite Body.data.
         let candidate = CSSProcessor.scopeName(bundleIdentifier: bundleIdentifier)
-        let first = try EntryBrowser(url, scope: candidate, start: .first).html
-        scope = first.hasPrefix("<div class=\"dictbridge-entry\">") ? "" : candidate
+        let first = try EntryBrowser(url, scope: candidate, start: .first)
+        scope = first.hasScope ? candidate : ""
         let digest = SHA256.hash(data: Data((url.path + created).utf8)).map {
             String(format: "%02x", $0)
         }.joined()
@@ -257,7 +257,7 @@ struct Book {
             saved = nil
             base = css
         }
-        layout = EntryLayout.detect(base: base, first: first)
+        layout = EntryLayout.detect(base: base, first: first.html)
     }
 
     func apply(_ style: Style, name: String) throws {

@@ -23,6 +23,12 @@ package struct EntryBrowser: Sendable {
     private var entryIndex = 0
 
     package var html: String { entries[entryIndex] }
+    // The preview adds title metadata after the class attribute.
+    package var hasScope: Bool {
+        !scope.isEmpty
+            && (html.hasPrefix("<div class=\"dictbridge-entry \(scope)\"")
+                || html.hasPrefix("<div class=\"\(scope)\""))
+    }
     package var hasPrevious: Bool { entryIndex > 0 || blockIndex > 0 }
     package var hasNext: Bool {
         entryIndex + 1 < entries.count || blockIndex + 1 < offsets.count
@@ -98,7 +104,6 @@ package struct EntryBrowser: Sendable {
     private mutating func loadRepresentativeEntry(_ file: FileHandle) throws {
         let sampleCount = min(32, offsets.count)
         var bestScore = Int.min
-        var best: (block: Int, entry: Int, html: String)?
 
         for sample in 0..<sampleCount {
             try Task.checkCancellation()
@@ -110,19 +115,19 @@ package struct EntryBrowser: Sendable {
             let step = max(1, (parsed.count + 15) / 16)
             for index in Swift.stride(from: 0, to: parsed.count, by: step) {
                 let score = PreviewScore.rate(parsed[index])
-                if score > bestScore {
+                // Even a dictionary with only numeric or symbolic headwords is browsable.
+                if entries.isEmpty || score > bestScore {
                     bestScore = score
-                    best = (block, index, parsed[index])
+                    blockIndex = block
+                    entries = parsed
+                    entryIndex = index
                 }
             }
         }
 
-        guard let best else {
+        if entries.isEmpty && !loadFirstEntry(file) {
             throw CocoaError(.fileReadCorruptFile)
         }
-        blockIndex = best.block
-        entries = try Self.parse(Self.readBlock(file, offset: offsets[best.block]), scope: scope)
-        entryIndex = best.entry
     }
 
     private mutating func resume(_ position: Position, _ file: FileHandle) -> Bool {
@@ -191,9 +196,11 @@ package struct EntryBrowser: Sendable {
     }
 
     private static func parse(_ raw: Data, scope: String) throws -> [String] {
-        let start = Data("<div class=\"dictbridge-entry\">".utf8)
-        let combinedStart = Data("<div class=\"dictbridge-entry \(scope)\">".utf8)
-        let scopedStart = Data("<div class=\"\(scope)\">".utf8)
+        var wrappers = ["dictbridge-entry"]
+        if !scope.isEmpty {
+            wrappers += ["dictbridge-entry \(scope)", scope]
+        }
+        let openings = wrappers.map { Data("<div class=\"\($0)\">".utf8) }
         let end = Data("</d:entry>".utf8)
         let front = Data("id=\"front_back_matter\"".utf8)
         let titlePattern = try! NSRegularExpression(pattern: #"d:title="([^"]+)""#)
@@ -202,12 +209,12 @@ package struct EntryBrowser: Sendable {
         while let stop = raw.range(of: end, in: cursor..<raw.endIndex) {
             let range = cursor..<stop.lowerBound
             cursor = stop.upperBound
-            guard let body = raw.range(of: combinedStart, in: range)
-                ?? raw.range(of: scopedStart, in: range) ?? raw.range(of: start, in: range),
-                raw.range(of: front, in: range.lowerBound..<body.lowerBound) == nil,
-                var html = String(data: raw[body.lowerBound..<stop.lowerBound], encoding: .utf8)
+            // The first matching wrapper owns the entry, even if a nested div reuses a class.
+            guard let body = openings.compactMap({ raw.range(of: $0, in: range)?.lowerBound }).min(),
+                raw.range(of: front, in: range.lowerBound..<body) == nil,
+                var html = String(data: raw[body..<stop.lowerBound], encoding: .utf8)
             else { continue }
-            let entryPrefix = String(decoding: raw[range.lowerBound..<body.lowerBound], as: UTF8.self)
+            let entryPrefix = String(decoding: raw[range.lowerBound..<body], as: UTF8.self)
             let prefixSource = entryPrefix as NSString
             let prefixRange = NSRange(location: 0, length: prefixSource.length)
             if let match = titlePattern.firstMatch(in: entryPrefix, range: prefixRange),
