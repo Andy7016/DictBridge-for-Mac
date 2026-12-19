@@ -5,6 +5,7 @@ import SwiftUI
 struct ImportSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var request: PendingImport
     @State private var showAdvanced = false
 
@@ -59,6 +60,7 @@ struct ImportSheet: View {
                 }
                 .padding(.top, 6)
             }
+            .disclosureGroupStyle(AdvancedOptionsStyle())
 
             if let old = request.replaces {
                 Label(L.replaces(old.name), systemImage: "arrow.triangle.2.circlepath")
@@ -81,6 +83,60 @@ struct ImportSheet: View {
         }
         .padding(24)
         .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: showAdvanced)
+    }
+
+    private struct AdvancedOptionsStyle: DisclosureGroupStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    configuration.isExpanded.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                            .accessibilityHidden(true)
+                        configuration.label
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                RevealOptions(progress: configuration.isExpanded ? 1 : 0) {
+                    VStack(spacing: 6) { configuration.content }
+                        .padding(.top, 4)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityHidden(!configuration.isExpanded)
+                }
+                .clipped()
+                .allowsHitTesting(configuration.isExpanded)
+                .disabled(!configuration.isExpanded)
+            }
+        }
+    }
+
+    // Report the intermediate height to the sheet while keeping the controls at their natural size.
+    private struct RevealOptions: Layout {
+        var progress: CGFloat
+
+        var animatableData: CGFloat {
+            get { progress }
+            set { progress = newValue }
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard let content = subviews.first else { return .zero }
+            let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            return CGSize(width: size.width, height: size.height * progress)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
     }
 
     private func fileLine(_ url: URL, symbol: String) -> some View {
