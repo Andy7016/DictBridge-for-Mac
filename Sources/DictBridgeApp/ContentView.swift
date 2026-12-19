@@ -130,6 +130,7 @@ struct DictionaryRow: View {
     @EnvironmentObject var model: AppModel
     let dictionary: InstalledDictionary
     let size: Int64?
+    @State private var editingStyle = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -138,10 +139,29 @@ struct DictionaryRow: View {
                 .foregroundStyle(dictionary.isDictBridge ? Color.accentColor : Color.secondary)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text(dictionary.name).font(.headline)
+                if dictionary.isDictBridge {
+                    Button { editingStyle = true } label: {
+                        Text(dictionary.name).font(.headline)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L.zh ? "编辑词典名称和样式" : "Edit dictionary name and style")
+                    .disabled(model.job?.isRunning == true)
+                } else {
+                    Text(dictionary.name).font(.headline)
+                }
                 Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
+            if dictionary.isDictBridge {
+                Button { editingStyle = true } label: {
+                    Label(L.zh ? "样式" : "Style", systemImage: "textformat.size")
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.job?.isRunning == true)
+                .sheet(isPresented: $editingStyle, onDismiss: model.refresh) {
+                    StyleEditor(dictionary: dictionary)
+                }
+            }
             Button {
                 model.reveal(dictionary)
             } label: {

@@ -49,10 +49,12 @@ public struct HTMLTransformer {
 
     let resolver: LinkResolver?
     let context: Context
+    private let entryScope: String
 
     public init(resolver: LinkResolver?, context: Context) {
         self.resolver = resolver
         self.context = context
+        entryScope = CSSProcessor.scopeName(bundleIdentifier: context.bundleIdentifier)
         _ = HTMLTransformer.parserReady
     }
 
@@ -113,7 +115,7 @@ public struct HTMLTransformer {
         var out = ""
 
         guard let doc else {
-            out += "<div class=\"dictbridge-entry\">"
+            out += "<div class=\"dictbridge-entry \(entryScope)\">"
             Self.escapeText(html, into: &out)
             out += "</div>"
             return Result(xhtml: out)
@@ -143,7 +145,7 @@ public struct HTMLTransformer {
             emitChildren(of: body, parentName: "div", insideLink: false, state: &state, out: &inner)
         }
 
-        out += "<div class=\"dictbridge-entry\">"
+        out += "<div class=\"dictbridge-entry \(entryScope)\">"
         // Scripts from the entry's <head>, in order. Dictionary.app (window and popover) loads
         // <script src> from the bundle, so every entry shares one copy of each file.
         for script in state.headScripts {

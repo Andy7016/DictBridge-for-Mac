@@ -130,9 +130,11 @@ public enum DictionaryLibrary {
     public static func isEnabled(_ dictionary: InstalledDictionary) -> Bool? {
         CFPreferencesAppSynchronize(servicesDomain)
         guard let list = CFPreferencesCopyAppValue(activeKey, servicesDomain) as? [String] else { return nil }
-        let path = dictionary.url.standardizedFileURL.path
-        return list.contains { $0 == path || $0 == dictionary.bundleIdentifier
-            || URL(fileURLWithPath: $0).standardizedFileURL.path == path }
+        let path = dictionary.url.resolvingSymlinksInPath().path
+        return list.contains { token in
+            token == dictionary.bundleIdentifier || (token.hasPrefix("/") &&
+                URL(fileURLWithPath: token).resolvingSymlinksInPath().path == path)
+        }
     }
 
     #if canImport(AppKit)

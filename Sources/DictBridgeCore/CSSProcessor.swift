@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Adapts dictionary style sheets to the converted XHTML.
@@ -6,6 +7,12 @@ import Foundation
 /// case-sensitive in XHTML, so selectors such as `EXAMPLE{…}` are lower-cased to match.
 /// `url(...)` references are rewritten to bundle-relative paths.
 public enum CSSProcessor {
+
+    public static func scopeName(bundleIdentifier: String) -> String {
+        let digest = SHA256.hash(data: Data(bundleIdentifier.utf8))
+            .prefix(6).map { String(format: "%02x", $0) }.joined()
+        return "dbs-\(digest)"
+    }
 
     /// Extra rules appended to every converted dictionary.
     public static func additions(darkMode: DarkMode) -> String {
@@ -25,7 +32,7 @@ public enum CSSProcessor {
 
     /// - Parameter adaptColors: give the colors in declarations a Dark Mode counterpart
     ///   (see `DarkColors`).
-    public static func process(_ css: String, adaptColors: Bool = false) -> String {
+    public static func process(_ css: String, adaptColors: Bool = false, scope: String? = nil) -> String {
         let s = Array(stripComments(css).unicodeScalars)
         var out = String.UnicodeScalarView()
         // Declarations of the current top-level block, adapted as a whole when it closes.
@@ -73,7 +80,8 @@ public enum CSSProcessor {
                         out.append("{")
                         stack.append(["media", "supports", "document", "layer", "container", "-moz-document"].contains(keyword))
                     } else {
-                        out.append(contentsOf: lowercaseTypeSelectors(p).unicodeScalars)
+                        let selector = lowercaseTypeSelectors(p)
+                        out.append(contentsOf: (scope.map { scopeSelectors(selector, to: $0) } ?? selector).unicodeScalars)
                         out.append("{")
                         stack.append(false)
                     }
@@ -112,6 +120,144 @@ public enum CSSProcessor {
             out.append(contentsOf: String(repeating: "}", count: stack.count).unicodeScalars)
         }
         return rewriteURLs(in: String(out))
+    }
+
+    private static func scopeSelectors(_ selectors: String, to scope: String) -> String {
+        splitSelector(selectors[...], at: { $0 == "," }).map { selector in
+            scopedSelector(String(selector), scope: scope)
+        }.joined(separator: ",")
+    }
+
+    // Only split at the top level. Attribute values and functional pseudo-classes can
+    // contain commas, whitespace and combinators of their own.
+    private static func splitSelector(_ text: Substring, at separator: (Character) -> Bool) -> [Substring] {
+        var parts: [Substring] = []
+        var start = text.startIndex
+        var depth = 0
+        var quote: Character?
+        var escaped = false
+        for index in text.indices {
+            let character = text[index]
+            if escaped || character == "\\" {
+                escaped = !escaped
+            } else if let active = quote {
+                if character == active { quote = nil }
+            } else if character == "'" || character == "\"" {
+                quote = character
+            } else if character == "[" || character == "(" {
+                depth += 1
+            } else if character == "]" || character == ")" {
+                depth = max(0, depth - 1)
+            } else if depth == 0 && separator(character) {
+                parts.append(text[start..<index])
+                start = text.index(after: index)
+            }
+        }
+        parts.append(text[start...])
+        return parts
+    }
+
+    private static func scopedSelector(_ selector: String, scope: String) -> String {
+        let characters = Array(selector)
+        var start = 0
+        while start < characters.count && characters[start].isWhitespace { start += 1 }
+        let leading = String(characters[..<start])
+        var cursor = start
+        var roots = ""
+        var hasCondition = false
+        var connector = ""
+
+        while let root = rootName(in: characters, at: cursor) {
+            let compoundStart = cursor
+            cursor += root.count
+            let rootEnd = cursor
+            var squareDepth = 0
+            var roundDepth = 0
+            var quote: Character?
+            var escaped = false
+            while cursor < characters.count {
+                let character = characters[cursor]
+                if escaped {
+                    escaped = false
+                    cursor += 1
+                    continue
+                }
+                if character == "\\" {
+                    escaped = true
+                    cursor += 1
+                    continue
+                }
+                if let activeQuote = quote {
+                    if character == activeQuote { quote = nil }
+                    cursor += 1
+                    continue
+                }
+                if character == "'" || character == "\"" {
+                    quote = character
+                } else if character == "[" {
+                    squareDepth += 1
+                } else if character == "]" {
+                    squareDepth = max(0, squareDepth - 1)
+                } else if character == "(" {
+                    roundDepth += 1
+                } else if character == ")" {
+                    roundDepth = max(0, roundDepth - 1)
+                } else if squareDepth == 0 && roundDepth == 0
+                    && (character.isWhitespace || ">+~".contains(character)) {
+                    break
+                }
+                cursor += 1
+            }
+
+            let compound = String(characters[compoundStart..<cursor])
+            hasCondition = hasCondition || cursor > rootEnd || root == ":root"
+            roots += compound
+
+            let separatorStart = cursor
+            while cursor < characters.count && characters[cursor].isWhitespace { cursor += 1 }
+            if cursor < characters.count && ">+~".contains(characters[cursor]) {
+                cursor += 1
+                while cursor < characters.count && characters[cursor].isWhitespace { cursor += 1 }
+            }
+            let nextConnector = String(characters[separatorStart..<cursor])
+            guard rootName(in: characters, at: cursor) != nil else {
+                connector = nextConnector
+                break
+            }
+            roots += nextConnector
+        }
+
+        guard !roots.isEmpty else {
+            return leading + ".\(scope) " + String(characters[start...])
+        }
+        let remainder = cursor < characters.count ? String(characters[cursor...]) : ""
+        let prefix = hasCondition ? roots : ""
+        guard !remainder.isEmpty else {
+            let relation = hasCondition ? " " : ""
+            return leading + prefix + relation + ".\(scope)"
+        }
+        if hasCondition {
+            // Root state belongs to the serving document. Keep it as an ancestor condition,
+            // then preserve the original relationship inside the scoped entry.
+            return leading + prefix + " " + ".\(scope)" + connector + remainder
+        }
+        return leading + ".\(scope)" + connector + remainder
+    }
+
+    private static func rootName(in selector: [Character], at index: Int) -> String? {
+        guard index < selector.count else { return nil }
+        let candidates = [":root", "html", "body"]
+        for root in candidates {
+            let characters = Array(root)
+            guard index + characters.count <= selector.count,
+                Array(selector[index..<(index + characters.count)]) == characters
+            else { continue }
+            let end = index + characters.count
+            if end == selector.count { return root }
+            let next = selector[end]
+            if next.isWhitespace || ">+~.#[:".contains(next) { return root }
+        }
+        return nil
     }
 
     static func stripComments(_ css: String) -> String {

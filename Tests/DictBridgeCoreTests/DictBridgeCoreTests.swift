@@ -1,4 +1,5 @@
 import XCTest
+import Compression
 @testable import DictBridgeCore
 @testable import MDictKit
 
@@ -30,7 +31,9 @@ final class HTMLTransformerTests: XCTestCase {
 
     func testWrapsInEntryDiv() {
         let out = xhtml("<b>hi</b>")
-        XCTAssertTrue(out.hasPrefix("<div class=\"dictbridge-entry\">"), out)
+        let scope = CSSProcessor.scopeName(bundleIdentifier: bundleID)
+        XCTAssertNotEqual(scope, CSSProcessor.scopeName(bundleIdentifier: bundleID + ".other"))
+        XCTAssertTrue(out.hasPrefix("<div class=\"dictbridge-entry \(scope)\">"), out)
         XCTAssertTrue(out.hasSuffix("</div>"), out)
         assertWellFormed(out)
     }
@@ -211,6 +214,40 @@ final class HTMLTransformerTests: XCTestCase {
 }
 
 final class CSSProcessorTests: XCTestCase {
+    func testRootConditionsStayAboveTheEntryScope() {
+        let rules = [
+            ("body.night .x", "body.night .entry .x"),
+            ("html.dark .y", "html.dark .entry .y"),
+            ("body#reader .x", "body#reader .entry .x"),
+            ("BODY[data-theme='dark > blue, red'] .x", "body[data-theme='dark > blue, red'] .entry .x"),
+            ("html.dark body.night .x", "html.dark body.night .entry .x"),
+            ("html > body.night > .x", "html > body.night .entry > .x"),
+            (":root:not(.a, .b) body .x", ":root:not(.a, .b) body .entry .x"),
+            ("body.night", "body.night .entry"),
+            ("body > .word", ".entry > .word"),
+            ("html body .word", ".entry .word"),
+            ("bodytext .x", ".entry bodytext .x"),
+        ]
+        for (selector, expected) in rules {
+            XCTAssertEqual(CSSProcessor.process(selector + "{color:red}", scope: "entry"),
+                           expected + "{color:red}", selector)
+        }
+    }
+
+    func testCompoundRootsInListsAndMediaRules() {
+        let css = "@media screen {body.night .x, html[lang='en'] .y, .word:is(i,b){color:red}}"
+        let expected = "@media screen {body.night .entry .x, html[lang='en'] .entry .y, .entry .word:is(i,b){color:red}}"
+        XCTAssertEqual(CSSProcessor.process(css, scope: "entry"), expected)
+        XCTAssertEqual(CSSProcessor.process(css), css)
+    }
+
+    func testScopedSelectors() {
+        let css = "body, .word:is(b,i), table td {color:red} @media screen { html .note {margin:0} }"
+        let output = CSSProcessor.process(css, scope: "dbs-test")
+        XCTAssertEqual(output, ".dbs-test, .dbs-test .word:is(b,i), .dbs-test table td {color:red} @media screen { .dbs-test .note {margin:0} }")
+        XCTAssertEqual(CSSProcessor.process("bodytext{padding:0}", scope: "entry"), ".entry bodytext{padding:0}")
+    }
+
     func testTypeSelectorsAreLowercased() {
         XCTAssertEqual(CSSProcessor.process("EXAMPLE{margin-left:5px;font-style:normal;}"), "example{margin-left:5px;font-style:normal;}")
         XCTAssertEqual(CSSProcessor.lowercaseTypeSelectors(".Foo EN > TRAN, div.X:hover, #Id"), ".Foo en > tran, div.X:hover, #Id")
@@ -238,6 +275,139 @@ final class CSSProcessorTests: XCTestCase {
         XCTAssertFalse(out.contains("@charset"), out)
         XCTAssertFalse(out.contains("/* c */"), out)
         XCTAssertTrue(out.contains("src:url('fonts/a.ttf')"), out)
+    }
+}
+
+final class EntryBrowserTests: XCTestCase {
+    func testPreviewScoringPrefersCompleteEntriesAcrossLanguages() {
+        let entries = [
+            "<d:entry d:title=\"maison\"><div class=\"word\">maison</div><div>Une habitation où vivent des personnes. La maison est grande.</div><div class=\"example\">J'habite dans une maison.</div></d:entry>",
+            "<d:entry d:title=\"发展\"><div class=\"headword\">发展</div><p>事物由小到大、由简单到复杂、由低级到高级的变化。</p><p>促进经济发展。</p></d:entry>",
+            "<d:entry d:title=\"勉強\"><div class=\"headword\">勉強</div><p>学問や技術を学び、身につけること。知識を得るために努力すること。</p></d:entry>",
+        ]
+        for entry in entries {
+            XCTAssertGreaterThan(PreviewScore.rate(entry), 0, entry)
+        }
+        XCTAssertGreaterThan(
+            PreviewScore.rate(entries[0]),
+            PreviewScore.rate("<d:entry d:title=\"alias\"><div>See also.</div></d:entry>"))
+        XCTAssertEqual(
+            PreviewScore.rate("<d:entry d:title=\"alias\"><div></div></d:entry>"), -1)
+        XCTAssertEqual(
+            PreviewScore.rate("<d:entry id=\"front_back_matter\" d:title=\"Front/Back Matter\"><div>Long copyright text that should not be treated as a regular word entry.</div></d:entry>"),
+            Int.min)
+    }
+
+    func testPreviewUsesTheOuterWrapperForLegacyAndScopedImports() throws {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let resources = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        let body = resources.appendingPathComponent("Body.data")
+
+        for wrapper in ["dictbridge-entry", "dictbridge-entry dbs-test", "dbs-test"] {
+            let html = """
+            <div class="\(wrapper)"><h1>42</h1><div class="">A number.</div><div class="dbs-test">Note</div></div>
+            """
+            let block = "<d:entry d:title=\"42\">\(html)</d:entry>"
+            try makeBodyData([block]).write(to: body)
+            let first = try EntryBrowser(bundle, scope: "dbs-test", start: .first)
+            XCTAssertEqual(first.hasScope, wrapper.contains("dbs-test"), wrapper)
+            let preview = try EntryBrowser(
+                bundle, scope: first.hasScope ? "dbs-test" : "", start: .sample(nil))
+            XCTAssertTrue(preview.html.hasPrefix("<div class=\"\(wrapper)\""), wrapper)
+            XCTAssertTrue(preview.html.contains("<h1>42</h1>"), wrapper)
+        }
+    }
+
+    func testEntryBrowserSamplesAndRestoresARealDictionaryPosition() throws {
+        let richEntries = [
+            entry("maison", "A building where people live. The old house has a garden.", "She returned to her home after work."),
+            entry("beautiful", "Pleasing the senses or mind aesthetically.", "A beautiful view across the valley."),
+            entry("experience", "Practical contact with and observation of facts or events.", "She gained experience through years of study."),
+        ]
+        let frontMatter = "<d:entry id=\"front_back_matter\" d:title=\"Front/Back Matter\"><div>Copyright information.</div></d:entry>"
+        let blocks = [
+            frontMatter + entry("a", "A short alias."),
+            richEntries.joined(),
+        ]
+        let bundle = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString + ".dictionary", isDirectory: true)
+        let resources = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try makeBodyData(blocks).write(to: resources.appendingPathComponent("Body.data"))
+
+        var browser = try EntryBrowser(bundle, scope: "entry", start: .sample(nil))
+        let selectedTitle = title(in: browser.html)
+        XCTAssertTrue(["maison", "beautiful", "experience"].contains(selectedTitle))
+        let selectedHTML = browser.html
+        let saved = browser.position
+        try browser.move(forward: true)
+        XCTAssertNotEqual(browser.position, saved)
+
+        let reopened = try EntryBrowser(bundle, scope: "entry", start: .sample(saved))
+        XCTAssertEqual(reopened.position, saved)
+        XCTAssertEqual(reopened.html, selectedHTML)
+
+        let exact = try EntryBrowser(bundle, scope: "entry", start: .system("maison"))
+        XCTAssertTrue(exact.html.contains("A building where people live"))
+    }
+
+    private func entry(_ title: String, _ definition: String, _ example: String? = nil) -> String {
+        "<d:entry d:title=\"\(title)\"><div class=\"dictbridge-entry entry\"><h1>\(title)</h1><div class=\"definition\">\(definition)</div>\(example.map { "<div class=\"example\">\($0)</div>" } ?? "")</div></d:entry>"
+    }
+
+    private func makeBodyData(_ blocks: [String]) throws -> Data {
+        var output = Data(repeating: 0, count: 96)
+        for text in blocks {
+            let raw = Data(text.utf8)
+            var compressed = Data(repeating: 0, count: raw.count + 256)
+            let capacity = compressed.count
+            let count = raw.withUnsafeBytes { source in
+                compressed.withUnsafeMutableBytes { destination in
+                    compression_encode_buffer(
+                        destination.bindMemory(to: UInt8.self).baseAddress!, capacity,
+                        source.bindMemory(to: UInt8.self).baseAddress!, raw.count, nil,
+                        COMPRESSION_ZLIB)
+                }
+            }
+            guard count > 0 else { throw CocoaError(.fileWriteUnknown) }
+            compressed.count = count
+            var zlib = Data([0x78, 0x9c])
+            zlib.append(compressed)
+            var adlerA: UInt32 = 1
+            var adlerB: UInt32 = 0
+            for byte in raw {
+                adlerA = (adlerA + UInt32(byte)) % 65_521
+                adlerB = (adlerB + adlerA) % 65_521
+            }
+            zlib.appendBE((adlerB << 16) | adlerA)
+            output.appendLE(UInt32(zlib.count + 8))
+            output.appendLE(UInt32(zlib.count))
+            output.appendLE(UInt32(raw.count))
+            output.append(zlib)
+        }
+        return output
+    }
+
+    private func title(in html: String) -> String {
+        guard let marker = html.range(of: "data-dictbridge-title=\""),
+            let end = html[marker.upperBound...].firstIndex(of: "\"")
+        else { return "" }
+        return String(html[marker.upperBound..<end])
+    }
+}
+
+private extension Data {
+    mutating func appendLE(_ value: UInt32) {
+        var little = value.littleEndian
+        Swift.withUnsafeBytes(of: &little) { append(contentsOf: $0) }
+    }
+
+    mutating func appendBE(_ value: UInt32) {
+        var big = value.bigEndian
+        Swift.withUnsafeBytes(of: &big) { append(contentsOf: $0) }
     }
 }
 
